@@ -7,6 +7,7 @@ struct GitHubView: View {
     @State private var status = ""
     @State private var busy = false
     @State private var importing = false
+    @State private var localFiles: [URL] = []
 
     static let types: [UTType] = {
         var t: [UTType] = [.item, .data, .content, .archive, .zip]
@@ -46,6 +47,12 @@ struct GitHubView: View {
                 } else if !store.ghRepo.isEmpty {
                     Section("Репозиторий") { Text(store.ghRepo + " · " + store.ghBranch) }
                 }
+                Section(header: Text("Файлы из папки «Куратор»"), footer: Text("Файлы → На iPhone → Куратор: закинь туда .ipa (или .zip с папкой Payload), потом обнови список.")) {
+                    ForEach(localFiles, id: \.self) { f in
+                        Button(f.lastPathComponent) { Task { await upload(f) } }.disabled(!ready)
+                    }
+                    Button("Обновить список") { refreshLocal() }
+                }
                 Section("IPA") {
                     Button("Выбрать .ipa и загрузить") { importing = true }.disabled(!ready)
                     Button("Подобрать приложения из репозитория") { Task { await sync() } }.disabled(!ready)
@@ -54,13 +61,23 @@ struct GitHubView: View {
                 }
             }
             .navigationTitle("GitHub")
-            .fileImporter(isPresented: $importing, allowedContentTypes: Self.types) { res in
-                switch res {
-                case .success(let url): Task { await upload(url) }
-                case .failure(let e): status = "Ошибка выбора файла: " + e.localizedDescription
-                }
+            .sheet(isPresented: $importing) {
+                DocumentPicker { url in importing = false; Task { await upload(url) } }
+                    .ignoresSafeArea()
+            }
+            .onAppear { refreshLocal() }
+            .onReceive(store.$pendingURL.compactMap { $0 }) { url in
+                store.pendingURL = nil
+                if ready { Task { await upload(url) } }
+                else { status = "Сначала введи токен и выбери репозиторий, потом открой файл снова" }
             }
         }
+    }
+
+    func refreshLocal() {
+        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        let items = (try? FileManager.default.contentsOfDirectory(at: docs, includingPropertiesForKeys: nil)) ?? []
+        localFiles = items.filter { ["ipa", "zip"].contains($0.pathExtension.lowercased()) }
     }
 
     func loadRepos() async {
@@ -89,5 +106,25 @@ struct GitHubView: View {
             for a in found where !store.apps.contains(where: { $0.id == a.id }) { store.apps.append(a); added += 1 }
             status = "Найдено: \(found.count), добавлено новых: \(added)"
         } catch { status = "Ошибка: " + error.localizedDescription }
+    }
+}
+
+
+struct DocumentPicker: UIViewControllerRepresentable {
+    var onPick: (URL) -> Void
+    func makeCoordinator() -> Coordinator { Coordinator(onPick) }
+    func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
+        let p = UIDocumentPickerViewController(forOpeningContentTypes: [.item], asCopy: true)
+        p.delegate = context.coordinator
+        p.allowsMultipleSelection = false
+        return p
+    }
+    func updateUIViewController(_ vc: UIDocumentPickerViewController, context: Context) {}
+    final class Coordinator: NSObject, UIDocumentPickerDelegate {
+        let onPick: (URL) -> Void
+        init(_ f: @escaping (URL) -> Void) { onPick = f }
+        func documentPicker(_ c: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+            if let u = urls.first { onPick(u) }
+        }
     }
 }

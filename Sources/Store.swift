@@ -22,6 +22,7 @@ final class Store: ObservableObject {
     @Published var appleID: String { didSet { save() } }
     @Published var country: String { didSet { save() } }
     @Published var loginFirst: Bool { didSet { save() } }
+    @Published var pendingURL: URL? = nil
     @Published var ghToken: String { didSet { save() } }
     @Published var ghRepo: String { didSet { save() } }
     @Published var ghBranch: String { didSet { save() } }
