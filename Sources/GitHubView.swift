@@ -1,5 +1,6 @@
 import SwiftUI
 import UniformTypeIdentifiers
+import PhotosUI
 
 struct GitHubView: View {
     @EnvironmentObject var store: Store
@@ -8,6 +9,9 @@ struct GitHubView: View {
     @State private var busy = false
     @State private var importing = false
     @State private var localFiles: [URL] = []
+    @State private var iconMode: IconMode = .original
+    @State private var pickerItem: PhotosPickerItem?
+    @State private var customImage: UIImage?
 
     static let types: [UTType] = {
         var t: [UTType] = [.item, .data, .content, .archive, .zip]
@@ -47,6 +51,24 @@ struct GitHubView: View {
                 } else if !store.ghRepo.isEmpty {
                     Section("Репозиторий") { Text(store.ghRepo + " · " + store.ghBranch) }
                 }
+                Section(header: Text("Иконка на карточке установки"), footer: Text("Влияет на окно установки и список в Кураторе. Иконка на рабочем столе берётся из самого .ipa.")) {
+                    Picker("Иконка", selection: $iconMode) {
+                        Text("Из приложения").tag(IconMode.original)
+                        Text("Своя").tag(IconMode.custom)
+                        Text("Без").tag(IconMode.none)
+                    }.pickerStyle(.segmented)
+                    if iconMode == .custom {
+                        PhotosPicker(selection: $pickerItem, matching: .images) {
+                            HStack {
+                                Text(customImage == nil ? "Выбрать картинку" : "Сменить картинку")
+                                Spacer()
+                                if let img = customImage {
+                                    Image(uiImage: img).resizable().frame(width: 36, height: 36).clipShape(RoundedRectangle(cornerRadius: 8))
+                                }
+                            }
+                        }
+                    }
+                }
                 Section(header: Text("Файлы из папки «Куратор»"), footer: Text("Файлы → На iPhone → Куратор: закинь туда .ipa (или .zip с папкой Payload), потом обнови список.")) {
                     ForEach(localFiles, id: \.self) { f in
                         Button(f.lastPathComponent) { Task { await upload(f) } }.disabled(!ready)
@@ -66,6 +88,11 @@ struct GitHubView: View {
                     .ignoresSafeArea()
             }
             .onAppear { refreshLocal() }
+            .onChange(of: pickerItem) { item in
+                Task {
+                    if let d = try? await item?.loadTransferable(type: Data.self), let img = UIImage(data: d) { customImage = img }
+                }
+            }
             .onReceive(store.$pendingURL.compactMap { $0 }) { url in
                 store.pendingURL = nil
                 if ready { Task { await upload(url) } }
@@ -87,9 +114,10 @@ struct GitHubView: View {
     }
 
     func upload(_ url: URL) async {
+        if iconMode == .custom && customImage == nil { status = "Выбери картинку для иконки или переключись на «Из приложения»"; return }
         busy = true; defer { busy = false }
         do {
-            let app = try await GH.upload(fileURL: url, repo: store.ghRepo, branch: store.ghBranch, token: store.ghToken) { s in
+            let app = try await GH.upload(fileURL: url, repo: store.ghRepo, branch: store.ghBranch, token: store.ghToken, iconMode: iconMode, customIcon: customImage) { s in
                 Task { @MainActor in status = s }
             }
             store.apps.removeAll { $0.id == app.id }
