@@ -56,6 +56,8 @@ struct SearchView: View {
     @State private var linkText = ""
     @State private var manualName = ""
     @State private var busy = false
+    @State private var customName = ""
+    @State private var customURL = ""
     @State private var error = ""
 
     func add(_ app: AppItem) {
@@ -88,6 +90,15 @@ struct SearchView: View {
                     TextField("Название (например, Сбербанк)", text: $manualName)
                     Button(busy ? "Ищу…" : "Добавить") { addManual() }.disabled(linkText.isEmpty || busy)
                     if !error.isEmpty { Text(error).foregroundColor(.red).font(.caption) }
+                }
+                Section("Своя ссылка (TestFlight / itms-services)") {
+                    TextField("Название", text: $customName)
+                    TextField("https://testflight.apple.com/join/... или itms-services://...", text: $customURL)
+                        .textInputAutocapitalization(.never).autocorrectionDisabled()
+                    Button("Добавить") {
+                        add(AppItem(id: abs(customURL.hashValue), name: customName.isEmpty ? "Приложение" : customName,
+                                    icon: "", seller: "Своя ссылка", customLink: customURL))
+                    }.disabled(customURL.isEmpty)
                 }
                 Section("Поиск в App Store") {
                     ForEach(results) { app in

@@ -6,6 +6,7 @@ struct AppItem: Codable, Identifiable, Hashable {
     var name: String
     var icon: String
     var seller: String
+    var customLink: String? = nil
 }
 
 struct HistoryItem: Codable, Identifiable {
@@ -21,6 +22,9 @@ final class Store: ObservableObject {
     @Published var appleID: String { didSet { save() } }
     @Published var country: String { didSet { save() } }
     @Published var loginFirst: Bool { didSet { save() } }
+    @Published var ghToken: String { didSet { save() } }
+    @Published var ghRepo: String { didSet { save() } }
+    @Published var ghBranch: String { didSet { save() } }
 
     init() {
         let d = UserDefaults.standard
@@ -29,6 +33,9 @@ final class Store: ObservableObject {
         appleID = d.string(forKey: "appleID") ?? ""
         country = d.string(forKey: "country") ?? "ru"
         loginFirst = d.object(forKey: "loginFirst") as? Bool ?? true
+        ghToken = d.string(forKey: "ghToken") ?? ""
+        ghRepo = d.string(forKey: "ghRepo") ?? ""
+        ghBranch = d.string(forKey: "ghBranch") ?? "main"
     }
 
     private func save() {
@@ -38,10 +45,14 @@ final class Store: ObservableObject {
         d.set(appleID, forKey: "appleID")
         d.set(country, forKey: "country")
         d.set(loginFirst, forKey: "loginFirst")
+        d.set(ghToken, forKey: "ghToken")
+        d.set(ghRepo, forKey: "ghRepo")
+        d.set(ghBranch, forKey: "ghBranch")
     }
 
     func link(for app: AppItem) -> String {
-        "https://apps.apple.com/\(country)/app/id\(app.id)"
+        if let c = app.customLink, !c.isEmpty { return c }
+        return "https://apps.apple.com/\(country)/app/id\(app.id)"
     }
 }
 
