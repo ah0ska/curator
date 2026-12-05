@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct GitHubView: View {
     @EnvironmentObject var store: Store
@@ -6,6 +7,13 @@ struct GitHubView: View {
     @State private var status = ""
     @State private var busy = false
     @State private var importing = false
+
+    static let types: [UTType] = {
+        var t: [UTType] = [.item, .data, .content, .archive, .zip]
+        if let ipa = UTType(filenameExtension: "ipa") { t.append(ipa) }
+        if let ipa2 = UTType("com.apple.itunes.ipa") { t.append(ipa2) }
+        return t
+    }()
 
     var ready: Bool { !store.ghToken.isEmpty && !store.ghRepo.isEmpty && !busy }
 
@@ -46,8 +54,11 @@ struct GitHubView: View {
                 }
             }
             .navigationTitle("GitHub")
-            .fileImporter(isPresented: $importing, allowedContentTypes: [.item]) { res in
-                if case .success(let url) = res { Task { await upload(url) } }
+            .fileImporter(isPresented: $importing, allowedContentTypes: Self.types) { res in
+                switch res {
+                case .success(let url): Task { await upload(url) }
+                case .failure(let e): status = "Ошибка выбора файла: " + e.localizedDescription
+                }
             }
         }
     }
