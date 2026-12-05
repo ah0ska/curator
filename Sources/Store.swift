@@ -20,6 +20,7 @@ final class Store: ObservableObject {
     @Published var history: [HistoryItem] { didSet { save() } }
     @Published var appleID: String { didSet { save() } }
     @Published var country: String { didSet { save() } }
+    @Published var loginFirst: Bool { didSet { save() } }
 
     init() {
         let d = UserDefaults.standard
@@ -27,6 +28,7 @@ final class Store: ObservableObject {
         history = (try? JSONDecoder().decode([HistoryItem].self, from: d.data(forKey: "history") ?? Data())) ?? []
         appleID = d.string(forKey: "appleID") ?? ""
         country = d.string(forKey: "country") ?? "ru"
+        loginFirst = d.object(forKey: "loginFirst") as? Bool ?? true
     }
 
     private func save() {
@@ -35,6 +37,7 @@ final class Store: ObservableObject {
         d.set(try? JSONEncoder().encode(history), forKey: "history")
         d.set(appleID, forKey: "appleID")
         d.set(country, forKey: "country")
+        d.set(loginFirst, forKey: "loginFirst")
     }
 
     func link(for app: AppItem) -> String {
@@ -73,4 +76,25 @@ func makeQR(_ string: String) -> UIImage? {
     guard let out = f.outputImage?.transformed(by: CGAffineTransform(scaleX: 12, y: 12)),
           let cg = CIContext().createCGImage(out, from: out.extent) else { return nil }
     return UIImage(cgImage: cg)
+}
+
+
+func extractAppID(_ text: String) -> Int? {
+    let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    if let id = Int(t) { return id }
+    if let r = t.range(of: "id(\\d{5,})", options: .regularExpression) {
+        return Int(t[r].dropFirst(2))
+    }
+    return nil
+}
+
+func lookupApp(id: Int, country: String) async -> AppItem? {
+    for c in [country, "us", "ru"] {
+        guard let url = URL(string: "https://itunes.apple.com/lookup?id=\(id)&country=\(c)"),
+              let (data, _) = try? await URLSession.shared.data(from: url),
+              let r = try? JSONDecoder().decode(SearchResponse.self, from: data),
+              let first = r.results.first else { continue }
+        return first.item
+    }
+    return nil
 }

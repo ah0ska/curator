@@ -53,19 +53,52 @@ struct SearchView: View {
     @Environment(\.dismiss) var dismiss
     @State private var query = ""
     @State private var results: [AppItem] = []
+    @State private var linkText = ""
+    @State private var manualName = ""
+    @State private var busy = false
+    @State private var error = ""
+
+    func add(_ app: AppItem) {
+        if !store.apps.contains(where: { $0.id == app.id }) { store.apps.append(app) }
+        dismiss()
+    }
+
+    func addManual() {
+        guard let id = extractAppID(linkText) else { error = "Не нашёл ID в ссылке"; return }
+        busy = true; error = ""
+        Task {
+            let found = await lookupApp(id: id, country: store.country)
+            busy = false
+            if var app = found {
+                if !manualName.isEmpty { app.name = manualName }
+                add(app)
+            } else {
+                // удалённое из стора приложение — в API его нет, добавляем вручную
+                add(AppItem(id: id, name: manualName.isEmpty ? "Приложение \(id)" : manualName, icon: "", seller: "Удалено из App Store"))
+            }
+        }
+    }
 
     var body: some View {
         NavigationStack {
-            List(results) { app in
-                Button {
-                    if !store.apps.contains(where: { $0.id == app.id }) { store.apps.append(app) }
-                    dismiss()
-                } label: {
-                    HStack(spacing: 12) {
-                        IconView(url: app.icon)
-                        VStack(alignment: .leading) {
-                            Text(app.name).foregroundColor(.primary)
-                            Text(app.seller).font(.caption).foregroundColor(.secondary)
+            List {
+                Section("Удалённое из стора (по ссылке или ID)") {
+                    TextField("Ссылка App Store или ID", text: $linkText)
+                        .textInputAutocapitalization(.never).autocorrectionDisabled()
+                    TextField("Название (например, Сбербанк)", text: $manualName)
+                    Button(busy ? "Ищу…" : "Добавить") { addManual() }.disabled(linkText.isEmpty || busy)
+                    if !error.isEmpty { Text(error).foregroundColor(.red).font(.caption) }
+                }
+                Section("Поиск в App Store") {
+                    ForEach(results) { app in
+                        Button { add(app) } label: {
+                            HStack(spacing: 12) {
+                                IconView(url: app.icon)
+                                VStack(alignment: .leading) {
+                                    Text(app.name).foregroundColor(.primary)
+                                    Text(app.seller).font(.caption).foregroundColor(.secondary)
+                                }
+                            }
                         }
                     }
                 }
@@ -86,6 +119,8 @@ struct InstallFlowView: View {
     let app: AppItem
     @State private var step = 1
 
+    var firstIsLogin: Bool { store.loginFirst }
+
     var body: some View {
         ScrollView {
             VStack(spacing: 20) {
@@ -94,26 +129,27 @@ struct InstallFlowView: View {
                     Text(app.name).font(.title3.bold())
                     Spacer()
                 }
-                if step == 1 { stepQR } else { stepLogin }
+                if (step == 1) == firstIsLogin { stepLogin } else { stepQR }
             }
             .padding()
         }
-        .navigationTitle(step == 1 ? "Шаг 1 из 2" : "Шаг 2 из 2")
+        .navigationTitle("Шаг \(step) из 2")
         .navigationBarTitleDisplayMode(.inline)
     }
 
     var stepQR: some View {
         VStack(spacing: 16) {
-            Text("Покажите QR-код клиенту. Он сканирует камерой и нажимает «Установить» на странице App Store.")
+            Text("Покажите QR-код клиенту. Он сканирует камерой и нажимает «Загрузить»/«Установить» (облачко из «Покупок»).")
                 .multilineTextAlignment(.center).foregroundColor(.secondary)
             if let img = makeQR(store.link(for: app)) {
                 Image(uiImage: img).interpolation(.none).resizable().scaledToFit()
                     .frame(maxWidth: 280).padding(12).background(Color.white).cornerRadius(16)
             }
             Text(store.link(for: app)).font(.caption2).foregroundColor(.secondary)
-            Button { withAnimation { step = 2 } } label: {
-                Text("Дальше").frame(maxWidth: .infinity).padding().background(Color.blue)
-                    .foregroundColor(.white).cornerRadius(12)
+            if step == 1 {
+                nextButton
+            } else {
+                confirmButton
             }
         }
     }
@@ -129,10 +165,27 @@ struct InstallFlowView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading).padding()
             .background(Color(.secondarySystemBackground)).cornerRadius(12)
+            Text("Настройки → [имя] → Контент и покупки (или в App Store: профиль → выйти/войти). Не входить в iCloud!")
+                .font(.footnote).foregroundColor(.secondary).multilineTextAlignment(.center)
+            if step == 1 {
+                nextButton
+            } else {
+                confirmButton
+            }
+        }
+    }
 
+    var nextButton: some View {
+        Button { withAnimation { step = 2 } } label: {
+            Text("Дальше").frame(maxWidth: .infinity).padding().background(Color.blue)
+                .foregroundColor(.white).cornerRadius(12)
+        }
+    }
+
+    var confirmButton: some View {
+        VStack(spacing: 12) {
             Text("Когда приложение установится — нажмите «Подтвердить».")
                 .foregroundColor(.secondary).multilineTextAlignment(.center)
-
             Button {
                 store.history.insert(HistoryItem(appName: app.name, date: Date(), appleID: store.appleID), at: 0)
                 dismiss()
@@ -140,7 +193,7 @@ struct InstallFlowView: View {
                 Text("Установилось — подтвердить").frame(maxWidth: .infinity).padding()
                     .background(Color.green).foregroundColor(.white).cornerRadius(12)
             }
-            Button("Назад к QR") { withAnimation { step = 1 } }
+            Button("Назад") { withAnimation { step = 1 } }
         }
     }
 }
@@ -174,6 +227,9 @@ struct SettingsView: View {
                 Section("Apple ID для входа") {
                     TextField("email@example.com", text: $store.appleID)
                         .textInputAutocapitalization(.never).autocorrectionDisabled()
+                }
+                Section("Порядок") {
+                    Toggle("Сначала вход в Apple ID, потом QR", isOn: $store.loginFirst)
                 }
                 Section("Регион App Store (код страны)") {
                     TextField("ru", text: $store.country)
